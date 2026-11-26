@@ -4,31 +4,41 @@ This document contains step-by-step guides for common tasks involving the `@dash
 
 ## How to store authentication tokens
 
-A creator needs to safely persist authentication capabilities granted by a server so they can be reused for subsequent requests.
+A developer needs to safely persist authentication capabilities granted by a server so they can be reused for subsequent requests.
 
-The `store` function decodes the capability token, extracts its grants, and categorizes them by identity and domain within local storage.
+The `store` function decodes the capability token, validates its bound `identity`, `domain`, and `nonce`, and categorizes its grants by `identity` and `domain` inside `@dashkite/storage`.
 
-1. Obtain a token (rune) and its nonce from an authentication server.
-2. Call the `store` function, passing an object with both the `rune` and `nonce`.
-3. The client module automatically decodes the base64 token and persists the grants within `localStorage`.
+1. Obtain a token (`rune`) and its `nonce` from an authentication server.
+2. Call `store`, passing `{ rune, nonce }` (and optionally `{ identity, storage }`).
+3. The client module decodes the base64 JSON64 payload and persists the deduplicated grants under `"runes:<identity>"`.
 
 ```coffeescript
 import { store } from "@dashkite/runes-client"
 
-# implementation of token retrieval goes here
 credential = retrieveTokenFromServer()
 store credential
 ```
 
+## How to use a custom or file-backed `@dashkite/storage` adapter
+
+In Node.js CLI or test environments, bind a dedicated `@dashkite/storage` adapter with `createClient`.
+
+```coffeescript
+import { openFileStorage } from "@dashkite/storage/file"
+import { createClient } from "@dashkite/runes-client"
+
+fileStore = await openFileStorage { path: "/path/to/.kite/credentials.json" }
+client = createClient fileStore
+
+client.store { rune, nonce }
+await fileStore.flush()
+```
+
 ## How to evaluate capabilities before initiating requests
 
-A creator needs to determine if the current environment possesses the necessary credentials to perform an action on a specific resource. This prevents unnecessary network traffic if the client is unauthorized.
+A developer needs to determine whether the authenticated `identity` holds a grant to perform an action on a specific resource, avoiding unnecessary requests when unauthorized.
 
-The `has` and `lookup` functions search the local cache for a capability matching the required domain, resource, and HTTP method. They evaluate expirations dynamically, cleaning up stale tokens in the process.
-
-1. Define the capability query including the creator identity, the target domain, the specific resource, and the requested method.
-2. Pass the query to the `has` function for a simple boolean check, or to the `lookup` function to retrieve the actual credential.
-3. If a match is found using `lookup`, extract the `credential` object containing the `rune` and `nonce` to include in your HTTP headers.
+The `has` and `lookup` functions validate `identity`, prune expired tokens in storage, and match `domain`, `resource`, case-insensitive `method`, and optional static `bindings`.
 
 ```coffeescript
 import { has, lookup } from "@dashkite/runes-client"
@@ -37,58 +47,45 @@ query =
   identity: "alice@acme.org"
   domain: "api.dashkite.io"
   resource: "workspace"
-  method: "get"
+  method: "GET"
+  bindings: { workspace: "acme" }
 
-# boolean check for conditional UI rendering
-canRead = has query
-
-if canRead
-  # extract credentials for the actual request
+if has query
   result = lookup query
-  # implementation of HTTP request using result.credential goes here
   makeRequest result.credential
 ```
 
 ## How to verify specific capability grants directly
 
-A creator needs to manually evaluate an isolated Rune string against a set of capability requirements without relying on the local storage cache.
-
-The `hasGrant` function parses the provided Rune string and evaluates its embedded grants against the given query, returning a boolean indicating authorization status.
-
-1. Obtain the raw Rune token string and define the capability requirement query.
-2. Call the `hasGrant` function, providing the Rune and the query object.
-3. Use the resulting boolean value to authorize or deny the action.
+The `hasGrant` function decodes an isolated Base64 `rune` string and verifies its identity binding, expiration, domain, resource, method, and static bindings without touching storage.
 
 ```coffeescript
 import { hasGrant } from "@dashkite/runes-client"
 
-# implementation of specific token extraction goes here
-tokenString = extractToken()
-
 isValid = hasGrant tokenString,
+  identity: "alice@acme.org"
   domain: "api.dashkite.io"
   resource: "workspace"
   method: "get"
 ```
 
-## How to perform targeted cleanup of expired or bound credentials
+## How to clean up credentials on revocation or disconnect
 
-A creator needs to explicitly revoke a capability or clean up cached grants to ensure the local environment remains secure and consistent with the server state.
-
-The client module provides granular deletion through `remove` for specific tokens, and broad cleanup through `removeBound` for unconstrained grants.
-
-1. To remove a specific token after an explicit logout or token revocation, call the `remove` function with the target identity, domain, rune, and nonce.
-2. To periodically clean up unconstrained (bound) grants, call `removeBound` with the identity and domain.
+Use `remove` to delete a specific `{ rune, nonce }`, `removeBound` to purge zero-resolver grants, and `clear` on session disconnect.
 
 ```coffeescript
-import { remove, removeBound } from "@dashkite/runes-client"
+import { remove, removeBound, clear } from "@dashkite/runes-client"
 
 identity = "alice@acme.org"
 domain = "api.dashkite.io"
 
-# explicitly remove a specific revoked token
+# Remove a specific revoked token
 remove { identity, domain, rune: "...", nonce: "..." }
 
-# clean up unconstrained grants
+# Remove zero-resolver bound grants while preserving resolver-backed grants
 removeBound { identity, domain }
+
+# Remove a single domain or all credentials for an identity on disconnect
+clear { identity, domain }
+clear { identity }
 ```

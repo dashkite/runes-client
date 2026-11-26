@@ -5,3 +5,6 @@ yaml:
         glob:
           - "{src,test}/**/*.yaml"
     browser: *yaml
+
+audit:
+  autonomous: true

@@ -4,16 +4,17 @@ This document outlines the testing strategy for the `@dashkite/runes-client` mod
 
 ## General Approach
 
-The testing methodology relies on the `@dashkite/amen` testing framework to assert the correct behavior of capability storage and retrieval. The tests focus on evaluating the lifecycle of Rune tokens in an isolated environment.
+The testing methodology relies on `@dashkite/amen` and `@dashkite/assert` with zero mocks.
 
-To test the native Storage API interaction outside of a browser environment, the test suite injects a simulated `LocalStorage` interface into the global context. 
+- `test/index.coffee` uses `createMemoryStorage()` from `@dashkite/storage/memory` and `openFileStorage` from `@dashkite/storage/file` (against real `fs.mkdtemp` temporary directories cleaned up in `finally`, with zero synchronous `fs.*Sync` calls).
+- A local JSON64 rune builder (`JSON64.encode`) constructs test tokens directly from `test/authorization.yaml` and programmatic grant fixtures without server-side dependencies.
+- Tests cover `store`, `lookup`, `has`, `(rune, nonce)` deduplication, `include`/`exclude`/array `resources`, case-insensitive HTTP methods, static `bindings` matching (including omitted/`undefined` `query.bindings` matching vs. enforced `{}`/non-object `query.bindings`) and `${...}` resolver template tolerance, expiration pruning (mixed, partial per-method across and within bundles, all-expired, and `NaN`), `hasGrant`, `remove`, `removeBound`, `clear`, the full fail-closed `UnboundIdentityError` matrix, and file-backed persistence round-trips across `flush()` and reopen.
 
-The test suite leverages the `@dashkite/runes` library to issue genuine cryptographically secure tokens. It then exercises the module interface to ensure the client correctly decodes, persists, retrieves, and evaluates the token grants. The tests verify successful lookups for authorized queries and successful rejections (returning undefined) for unauthorized queries.
+## Running Tests and Linting
 
-## Running Tests
-
-To execute the test suite, invoke the Genie task runner:
+From the repository root:
 
 ```bash
-npx genie test
+npx genie lint
+pnpm test
 ```

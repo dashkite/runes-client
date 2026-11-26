@@ -9,16 +9,18 @@ JSON64 =
       from: "bytes"
       to: "base64"
       await Confidential.randomBytes 4
-  encode: (value) ->
+
+  encode: ( value ) ->
     Confidential.convert
       from: "utf8"
       to: "base64"
       JSON.stringify value
-  
-  decode: (value) ->
-    JSON.parse Confidential.convert
+
+  decode: ( value ) ->
+    text = Confidential.convert
       from: "base64"
       to: "utf8"
       value
+    JSON.parse text
 
 export { JSON64 }

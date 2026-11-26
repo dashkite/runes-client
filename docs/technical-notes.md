@@ -2,20 +2,25 @@
 
 ### Capability-based Security Model
 
-The runes architecture relies on a capability-based security model. A capability-based security model embeds access rights directly into a token, eliminating the need for centralized permission lookups. The [W3C Web Authentication Working Group](https://www.w3.org/TR/webauthn-2/) and general computer science principles ([Wikipedia: Capability-based security](https://en.wikipedia.org/wiki/Capability-based_security)) outline how this model distributes trust. The token contains the authorization payload alongside a cryptographic Message Authentication Code (MAC) signature. The signature ensures the authorization payload cannot be tampered with by clients.
+The runes architecture relies on a capability-based security model. A capability-based security model embeds access rights directly into a token, eliminating client-side centralized permission lookups. The [W3C Web Authentication Working Group](https://www.w3.org/TR/webauthn-2/) and general computer science principles ([Wikipedia: Capability-based security](https://en.wikipedia.org/wiki/Capability-based_security)) outline how this model distributes trust. The token contains the authorization payload alongside a cryptographic Message Authentication Code (MAC) signature verified server-side.
 
-### DashKite Ecosystem Integration
+### Client Boundary & Fail-Closed Identity Invariant
 
-The runes architecture is a variant of Cobalt and Web Grant technology. It integrates tightly with the `@dashkite/enchant` module, which evaluates complex rule expressions. The runes module delegates resource and method capability matching to the `@dashkite/enchant` action system, allowing developers to construct granular policy-based authorization schemes. The runes architecture utilizes the `@dashkite/joy` ecosystem to handle generic dispatch and iterate over asynchronous predicates, providing flexible evaluation sequences without synchronous blocking constraints.
+`@dashkite/runes-client` is a lightweight client module backed by `@dashkite/storage`, `@dashkite/joy`, and `panda-confidential`. It contains zero `node:*` imports and zero server-side policy evaluation dependencies. Cryptographic MAC verification and full policy evaluation execute strictly on server intermediaries.
 
-### Capability Matching Strategy
+Every operation (`store`, `lookup`, `has`, `hasGrant`, `remove`, `removeBound`, `clear`) enforces a fail-closed `identity` invariant via `requireIdentity`. Passing `undefined`, `null`, non-string values, empty or whitespace-only strings, `"anonymous"` (case-insensitive), or a mismatched explicit/query `identity` throws `UnboundIdentityError` immediately.
 
-The `runes-client` module implements a "best match" algorithm when searching for capabilities. When multiple tokens grant the required access, the client prefers tokens that require fewer resolvers. This optimizes the authorization process by utilizing the least restrictive token available, reducing the computational overhead of evaluating complex conditions during the actual HTTP request.
+### Capability Matching & Pruning Strategy
 
-### Local Storage Schema
+1. **Per-Grant Resolver Count**: Each indexed grant records `numResolvers = grant.resolvers?.length ? 0` alongside normalized lowercase HTTP methods and `grant.bindings`.
+2. **Best Match**: `lookup` selects the unexpired candidate grant with the fewest `numResolvers` (`0` when `includeBound` is `true`, or the smallest positive `numResolvers` when `includeBound` is `false`).
+3. **Static Bindings**: When `query.bindings` is supplied, static `grant.bindings` values are compared using `@dashkite/joy/value` (`Val.equal`). Dynamic `${...}` template strings are ignored only on resolver-backed grants (`numResolvers > 0`).
+4. **Expiration Pruning**: `checkExpiration` rejects non-finite (`NaN`) or past timestamps (within a 1-second safety margin). During `lookup`, expired entries are pruned from `@dashkite/storage` even when zero valid candidates remain.
 
-The module utilizes the browser's native [Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Storage) (`localStorage`), serializing the token state into a JSON representation. The storage schema organizes grants hierarchically by identity and domain. This structure ensures that capability queries remain scoped correctly and allows efficient retrieval without parsing the entire credential cache on every request.
+### Storage Schema
+
+Credentials are persisted through `@dashkite/storage` under keys of the form `"runes:<identity>"`, storing a JSON map keyed by `domain`. Repeated `store` calls for the same `{ rune, nonce }` deduplicate existing entries for that pair, and `clear` removes either a single domain or the entire identity key atomically.
 
 ### Base64 Serialization
 
-Rune tokens are serialized as Base64 strings. The client utilizes the `panda-confidential` cryptographic suite to handle the conversion between UTF-8 strings and Base64 encoded bytes securely. This format ensures tokens can be safely transmitted in HTTP headers and stored safely in local browser storage.
+Rune tokens are serialized as Base64-encoded JSON (`JSON64`). The client uses `panda-confidential` to convert between UTF-8 strings and Base64 safely in both Node.js and browser environments.
